@@ -25,6 +25,10 @@ public class Transaction {
     @Column(name = "account_id", nullable = false)
     private UUID accountId;
 
+    /** Shared by the two rows of one transfer; null for deposits and withdrawals. */
+    @Column(name = "transfer_id")
+    private UUID transferId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private TransactionType type;

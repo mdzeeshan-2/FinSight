@@ -1,18 +1,13 @@
 package com.finsight.util;
 
 import java.math.BigDecimal;
+import java.security.SecureRandom;
 import java.text.NumberFormat;
 import java.util.Locale;
-import java.util.concurrent.ThreadLocalRandom;
 
 public final class CurrencyUtil {
 
-    private static final NumberFormat INDIAN_FORMAT = NumberFormat.getCurrencyInstance(new Locale("en", "IN"));
-
-    static {
-        INDIAN_FORMAT.setMaximumFractionDigits(2);
-        INDIAN_FORMAT.setMinimumFractionDigits(2);
-    }
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private CurrencyUtil() {
     }
@@ -21,17 +16,15 @@ public final class CurrencyUtil {
         if (amount == null) {
             return "₹0.00";
         }
-        return INDIAN_FORMAT.format(amount);
+        // NumberFormat is not thread-safe, so it cannot be shared between requests.
+        NumberFormat format = NumberFormat.getCurrencyInstance(new Locale("en", "IN"));
+        format.setMinimumFractionDigits(2);
+        format.setMaximumFractionDigits(2);
+        return format.format(amount);
     }
 
     public static String generateAccountNumber() {
-        long randomPart = ThreadLocalRandom.current().nextLong(1_000_000_000L, 9_999_999_999L);
+        long randomPart = RANDOM.nextLong(1_000_000_000L, 10_000_000_000L);
         return "FS" + randomPart;
-    }
-
-    public static String generateAccountNumberFromTimestamp() {
-        String timestamp = String.valueOf(System.currentTimeMillis());
-        String suffix = timestamp.substring(Math.max(0, timestamp.length() - 10));
-        return "FS" + suffix;
     }
 }

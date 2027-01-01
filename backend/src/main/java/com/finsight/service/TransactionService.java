@@ -1,6 +1,8 @@
 package com.finsight.service;
 
+import com.finsight.exception.ForbiddenException;
 import com.finsight.exception.InsufficientFundsException;
+import com.finsight.exception.ResourceNotFoundException;
 import com.finsight.model.dto.request.DepositRequest;
 import com.finsight.model.dto.request.TransferRequest;
 import com.finsight.model.dto.request.WithdrawRequest;
@@ -10,6 +12,7 @@ import com.finsight.model.entity.Transaction;
 import com.finsight.model.enums.TransactionType;
 import com.finsight.repository.AccountRepository;
 import com.finsight.repository.TransactionRepository;
+import com.finsight.security.SecurityUtils;
 import com.finsight.util.CurrencyUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -17,7 +20,13 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -26,86 +35,118 @@ public class TransactionService {
     private final TransactionRepository transactionRepository;
     private final AccountRepository accountRepository;
     private final AccountService accountService;
+    private final IdempotencyService idempotencyService;
+    private final SecurityUtils securityUtils;
 
     @Transactional
-    public TransactionResponse deposit(DepositRequest request) {
-        Account account = accountService.getOwnedAccount(request.getAccountId());
-        account.setBalance(account.getBalance().add(request.getAmount()));
-        accountRepository.save(account);
+    public TransactionResponse deposit(DepositRequest request, String idempotencyKey) {
+        String fingerprint = fingerprint("deposit", request.getAccountId(), "", request.getAmount(),
+                request.getDescription());
 
-        Transaction transaction = Transaction.builder()
-                .accountId(account.getId())
-                .type(TransactionType.DEPOSIT)
-                .amount(request.getAmount())
-                .description(defaultDescription(request.getDescription(), "Deposit"))
-                .balanceAfter(account.getBalance())
-                .build();
-
-        return toTransactionResponse(transactionRepository.save(transaction));
+        return once(idempotencyKey, fingerprint, userId -> {
+            requireOwnership(request.getAccountId(), userId);
+            Account account = lock(request.getAccountId()).get(request.getAccountId());
+            account.setBalance(account.getBalance().add(request.getAmount()));
+            return record(account, TransactionType.DEPOSIT, request.getAmount(),
+                    defaultDescription(request.getDescription(), "Deposit"), null);
+        });
     }
 
     @Transactional
-    public TransactionResponse withdraw(WithdrawRequest request) {
-        Account account = accountService.getOwnedAccount(request.getAccountId());
+    public TransactionResponse withdraw(WithdrawRequest request, String idempotencyKey) {
+        String fingerprint = fingerprint("withdraw", request.getAccountId(), "", request.getAmount(),
+                request.getDescription());
 
-        if (account.getBalance().compareTo(request.getAmount()) < 0) {
-            throw new InsufficientFundsException("Insufficient balance for withdrawal");
-        }
-
-        account.setBalance(account.getBalance().subtract(request.getAmount()));
-        accountRepository.save(account);
-
-        Transaction transaction = Transaction.builder()
-                .accountId(account.getId())
-                .type(TransactionType.WITHDRAWAL)
-                .amount(request.getAmount())
-                .description(defaultDescription(request.getDescription(), "Withdrawal"))
-                .balanceAfter(account.getBalance())
-                .build();
-
-        return toTransactionResponse(transactionRepository.save(transaction));
+        return once(idempotencyKey, fingerprint, userId -> {
+            requireOwnership(request.getAccountId(), userId);
+            Account account = lock(request.getAccountId()).get(request.getAccountId());
+            debit(account, request.getAmount(), "Insufficient balance for withdrawal");
+            return record(account, TransactionType.WITHDRAWAL, request.getAmount(),
+                    defaultDescription(request.getDescription(), "Withdrawal"), null);
+        });
     }
 
     @Transactional
-    public TransactionResponse transfer(TransferRequest request) {
-        Account fromAccount = accountService.getOwnedAccount(request.getFromAccountId());
-        Account toAccount = accountService.getAccountByNumber(request.getToAccountNumber());
+    public TransactionResponse transfer(TransferRequest request, String idempotencyKey) {
+        String fingerprint = fingerprint("transfer", request.getFromAccountId(), request.getToAccountNumber(),
+                request.getAmount(), request.getDescription());
 
-        if (fromAccount.getId().equals(toAccount.getId())) {
-            throw new IllegalArgumentException("Cannot transfer to the same account");
+        return once(idempotencyKey, fingerprint, userId -> {
+            UUID fromId = request.getFromAccountId();
+            requireOwnership(fromId, userId);
+            UUID toId = accountRepository.findIdByAccountNumber(request.getToAccountNumber())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Account not found: " + request.getToAccountNumber()));
+            if (fromId.equals(toId)) {
+                throw new IllegalArgumentException("Cannot transfer to the same account");
+            }
+
+            // Balances are only read after both rows are locked, so the funds check cannot go stale.
+            Map<UUID, Account> accounts = lock(fromId, toId);
+            Account from = accounts.get(fromId);
+            Account to = accounts.get(toId);
+            debit(from, request.getAmount(), "Insufficient balance for transfer");
+            to.setBalance(to.getBalance().add(request.getAmount()));
+
+            UUID transferId = UUID.randomUUID();
+            String description = defaultDescription(request.getDescription(), "Transfer");
+            record(to, TransactionType.TRANSFER_IN, request.getAmount(),
+                    description + " from " + from.getAccountNumber(), transferId);
+            return record(from, TransactionType.TRANSFER_OUT, request.getAmount(),
+                    description + " to " + to.getAccountNumber(), transferId);
+        });
+    }
+
+    private TransactionResponse once(String key, String fingerprint, Function<UUID, Transaction> operation) {
+        UUID userId = securityUtils.getCurrentUserId();
+        if (key == null) {
+            return toTransactionResponse(operation.apply(userId));
         }
 
-        if (fromAccount.getBalance().compareTo(request.getAmount()) < 0) {
-            throw new InsufficientFundsException("Insufficient balance for transfer");
+        Optional<UUID> earlier = idempotencyService.claim(userId, key, fingerprint);
+        if (earlier.isPresent()) {
+            return toTransactionResponse(transactionRepository.findById(earlier.get()).orElseThrow());
         }
+        Transaction result = operation.apply(userId);
+        transactionRepository.flush();
+        idempotencyService.complete(userId, key, result.getId());
+        return toTransactionResponse(result);
+    }
 
-        fromAccount.setBalance(fromAccount.getBalance().subtract(request.getAmount()));
-        toAccount.setBalance(toAccount.getBalance().add(request.getAmount()));
-        accountRepository.save(fromAccount);
-        accountRepository.save(toAccount);
+    private void requireOwnership(UUID accountId, UUID userId) {
+        if (!accountRepository.existsByIdAndUserId(accountId, userId)) {
+            throw new ForbiddenException("You do not have access to this account");
+        }
+    }
 
-        String description = defaultDescription(request.getDescription(), "Transfer");
+    private Map<UUID, Account> lock(UUID... accountIds) {
+        return accountRepository.findAllForUpdate(List.of(accountIds)).stream()
+                .collect(Collectors.toMap(Account::getId, Function.identity()));
+    }
 
-        Transaction transferOut = Transaction.builder()
-                .accountId(fromAccount.getId())
-                .type(TransactionType.TRANSFER_OUT)
-                .amount(request.getAmount())
-                .description(description + " to " + toAccount.getAccountNumber())
-                .balanceAfter(fromAccount.getBalance())
-                .build();
+    private void debit(Account account, BigDecimal amount, String failureMessage) {
+        if (account.getBalance().compareTo(amount) < 0) {
+            throw new InsufficientFundsException(failureMessage);
+        }
+        account.setBalance(account.getBalance().subtract(amount));
+    }
 
-        Transaction transferIn = Transaction.builder()
-                .accountId(toAccount.getId())
-                .type(TransactionType.TRANSFER_IN)
-                .amount(request.getAmount())
-                .description(description + " from " + fromAccount.getAccountNumber())
-                .balanceAfter(toAccount.getBalance())
-                .build();
+    private Transaction record(Account account, TransactionType type, BigDecimal amount, String description,
+                               UUID transferId) {
+        return transactionRepository.save(Transaction.builder()
+                .accountId(account.getId())
+                .transferId(transferId)
+                .type(type)
+                .amount(amount)
+                .description(description)
+                .balanceAfter(account.getBalance())
+                .build());
+    }
 
-        transactionRepository.save(transferIn);
-        Transaction savedOut = transactionRepository.save(transferOut);
-
-        return toTransactionResponse(savedOut);
+    private String fingerprint(String operation, UUID accountId, String recipient, BigDecimal amount,
+                               String description) {
+        return String.join("\n", operation, accountId.toString(), recipient,
+                amount.stripTrailingZeros().toPlainString(), description == null ? "" : description);
     }
 
     public Page<TransactionResponse> getAccountTransactions(UUID accountId, Pageable pageable) {
