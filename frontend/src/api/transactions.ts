@@ -8,18 +8,24 @@ import type {
   WithdrawPayload,
 } from '@/types';
 
-export async function deposit(payload: DepositPayload): Promise<Transaction> {
-  const { data } = await api.post<ApiResponse<Transaction>>('/api/transactions/deposit', payload);
+export async function deposit(payload: DepositPayload, idempotencyKey: string): Promise<Transaction> {
+  const { data } = await api.post<ApiResponse<Transaction>>('/api/transactions/deposit', payload, {
+    headers: { 'Idempotency-Key': idempotencyKey },
+  });
   return data.data;
 }
 
-export async function withdraw(payload: WithdrawPayload): Promise<Transaction> {
-  const { data } = await api.post<ApiResponse<Transaction>>('/api/transactions/withdraw', payload);
+export async function withdraw(payload: WithdrawPayload, idempotencyKey: string): Promise<Transaction> {
+  const { data } = await api.post<ApiResponse<Transaction>>('/api/transactions/withdraw', payload, {
+    headers: { 'Idempotency-Key': idempotencyKey },
+  });
   return data.data;
 }
 
-export async function transfer(payload: TransferPayload): Promise<Transaction> {
-  const { data } = await api.post<ApiResponse<Transaction>>('/api/transactions/transfer', payload);
+export async function transfer(payload: TransferPayload, idempotencyKey: string): Promise<Transaction> {
+  const { data } = await api.post<ApiResponse<Transaction>>('/api/transactions/transfer', payload, {
+    headers: { 'Idempotency-Key': idempotencyKey },
+  });
   return data.data;
 }
 

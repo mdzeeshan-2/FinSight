@@ -25,18 +25,27 @@ public class TransactionController {
     private final TransactionService transactionService;
 
     @PostMapping("/deposit")
-    public ResponseEntity<ApiResponse<TransactionResponse>> deposit(@Valid @RequestBody DepositRequest request) {
-        return ResponseEntity.ok(ApiResponse.success("Deposit successful", transactionService.deposit(request)));
+    public ResponseEntity<ApiResponse<TransactionResponse>> deposit(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody DepositRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success("Deposit successful", transactionService.deposit(request, idempotencyKey)));
     }
 
     @PostMapping("/withdraw")
-    public ResponseEntity<ApiResponse<TransactionResponse>> withdraw(@Valid @RequestBody WithdrawRequest request) {
-        return ResponseEntity.ok(ApiResponse.success("Withdrawal successful", transactionService.withdraw(request)));
+    public ResponseEntity<ApiResponse<TransactionResponse>> withdraw(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody WithdrawRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success("Withdrawal successful", transactionService.withdraw(request, idempotencyKey)));
     }
 
     @PostMapping("/transfer")
-    public ResponseEntity<ApiResponse<TransactionResponse>> transfer(@Valid @RequestBody TransferRequest request) {
-        return ResponseEntity.ok(ApiResponse.success("Transfer successful", transactionService.transfer(request)));
+    public ResponseEntity<ApiResponse<TransactionResponse>> transfer(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody TransferRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success("Transfer successful", transactionService.transfer(request, idempotencyKey)));
     }
 
     @GetMapping("/{accountId}")

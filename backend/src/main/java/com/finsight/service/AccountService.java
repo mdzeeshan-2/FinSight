@@ -1,7 +1,6 @@
 package com.finsight.service;
 
 import com.finsight.exception.ForbiddenException;
-import com.finsight.exception.ResourceNotFoundException;
 import com.finsight.model.dto.request.CreateAccountRequest;
 import com.finsight.model.dto.response.AccountResponse;
 import com.finsight.model.dto.response.BalanceResponse;
@@ -67,15 +66,10 @@ public class AccountService {
                 .orElseThrow(() -> new ForbiddenException("You do not have access to this account"));
     }
 
-    public Account getAccountByNumber(String accountNumber) {
-        return accountRepository.findByAccountNumber(accountNumber)
-                .orElseThrow(() -> new ResourceNotFoundException("Account not found: " + accountNumber));
-    }
-
     private String generateUniqueAccountNumber() {
         String accountNumber;
         do {
-            accountNumber = CurrencyUtil.generateAccountNumberFromTimestamp();
+            accountNumber = CurrencyUtil.generateAccountNumber();
         } while (accountRepository.existsByAccountNumber(accountNumber));
         return accountNumber;
     }

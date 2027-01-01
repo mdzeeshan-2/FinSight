@@ -13,7 +13,8 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
   const token = useAuthStore.getState().token;
-  if (token) {
+  // The refresh call sets its own header, which must not be replaced by the expired access token.
+  if (token && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -43,7 +44,8 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (originalRequest.url?.includes('/api/auth/login') ||
-          originalRequest.url?.includes('/api/auth/register')) {
+          originalRequest.url?.includes('/api/auth/register') ||
+          originalRequest.url?.includes('/api/auth/refresh')) {
         return Promise.reject(error);
       }
 

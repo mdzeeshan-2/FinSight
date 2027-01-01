@@ -1,0 +1,9 @@
+spring:
+  datasource:
+    url: ${TEST_DATABASE_URL:jdbc:postgresql://localhost:5432/finsight_test}
+    username: ${TEST_DB_USERNAME:postgres}
+    password: ${TEST_DB_PASSWORD:password}
+jwt:
+  secret: test-only-secret-key-that-is-at-least-32-characters
+openai:
+  api-key: ""

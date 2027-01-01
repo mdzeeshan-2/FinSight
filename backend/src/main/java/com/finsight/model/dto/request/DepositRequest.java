@@ -13,6 +13,7 @@ public class DepositRequest {
     private UUID accountId;
 
     @NotNull(message = "Amount is required")
+    @Digits(integer = 17, fraction = 2, message = "Amount can have at most 2 decimal places")
     @DecimalMin(value = "0.01", message = "Amount must be greater than 0")
     @DecimalMax(value = "1000000", message = "Maximum deposit amount is ₹10,00,000")
     private BigDecimal amount;
